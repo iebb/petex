@@ -57,6 +57,11 @@ function safeRelative(value) {
   if (typeof value !== 'string' || !value || value.includes('\\') || value.includes('\0') || value.includes(':') || value.startsWith('/') || value.split('/').some(p => p === '..' || p === '.')) throw new Error('The pet contains an unsafe file path.');
   return value;
 }
+function catalogSource(source) {
+  if (typeof source?.catalogSlug !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,120}$/.test(source.catalogSlug)) return {};
+  const {catalogSlug,author,license}=source;
+  return {catalogSlug, author:typeof author==='string'?author.slice(0,60):'', license:typeof license==='string'?license.slice(0,2048):''};
+}
 function parseManifest(data) {
   if (data.length > MAX_MANIFEST) throw new Error('The pet.json file is too large.');
   let manifest;
@@ -64,7 +69,7 @@ function parseManifest(data) {
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error('pet.json must contain a pet object.');
   const spriteVersionNumber = manifest.spriteVersionNumber ?? 1;
   if (![1, 2].includes(spriteVersionNumber)) throw new Error('This pet uses an unsupported sprite version. Petex supports versions 1 and 2.');
-  return { displayName: String(manifest.displayName || manifest.name || manifest.id || 'Imported pet').slice(0, 80), description: String(manifest.description || 'Imported from a Codex pet.').slice(0, 300), spriteVersionNumber, spritesheetPath: safeRelative(manifest.spritesheetPath || 'spritesheet.webp') };
+  return { displayName: String(manifest.displayName || manifest.name || manifest.id || 'Imported pet').slice(0, 80), description: String(manifest.description || 'Imported from a Codex pet.').slice(0, 300), spriteVersionNumber, spritesheetPath: safeRelative(manifest.spritesheetPath || 'spritesheet.webp'), ...catalogSource(manifest) };
 }
 async function validateSprite(bytes, version) {
   if (bytes.length > MAX_IMAGE) throw new Error('The sprite sheet must be smaller than 32 MB.');
@@ -190,16 +195,15 @@ class Library {
       total+=bytes.length;
       if (total>MAX_BACKUP-1024*1024 || selected.length>100) throw Object.assign(new Error('The library is too large to export in one ZIP. Export pets individually.'),{key:'backupLarge'});
       const folder=id===null?`pets/pet-${index+1}/`:'';
-      const data={displayName:manifest.displayName,description:manifest.description,spriteVersionNumber:manifest.spriteVersionNumber,spritesheetPath:manifest.spritesheetPath};
-      zip.addFile(folder+'pet.json',Buffer.from(JSON.stringify(data,null,2)));
+      zip.addFile(folder+'pet.json',Buffer.from(JSON.stringify(manifest,null,2)));
       zip.addFile(folder+manifest.spritesheetPath,bytes);
       folders.push({folder:folder.replace(/\/$/,'')});
     }
     if (id===null) zip.addFile('petex-library.json',Buffer.from(JSON.stringify({format:'petex-library',version:1,pets:folders},null,2)));
     return zip.toBuffer();
   }
-  async importSprite(manifest, bytes) {
-    manifest = parseManifest(Buffer.from(JSON.stringify(manifest)));
+  async importSprite(manifest, bytes, source) {
+    manifest = parseManifest(Buffer.from(JSON.stringify({...manifest,...catalogSource(source)})));
     const ext = await validateSprite(bytes, manifest.spriteVersionNumber);
     const fingerprint = crypto.createHash('sha256').update(bytes).digest('hex');
     const existing = (await this.list()).find(p => p.fingerprint === fingerprint);

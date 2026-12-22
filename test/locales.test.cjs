@@ -1,5 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {messages,languages,resolveLocale,translate,localizeError}=require('../app/locales.js');
+require('../app/catalog-locales.js');
 test('every supported language covers all UI, dialog and validation messages',()=>{
   const keys=Object.keys(messages['en-GB']).sort();
   for(const locale of Object.keys(languages)){

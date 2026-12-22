@@ -1,6 +1,6 @@
 # Petex
 
-A standalone macOS and Windows pet app with no chat, coding tools, accounts, or network services.
+A standalone macOS and Windows pet app. It works offline, with no chat, coding tools or accounts.
 
 Petex lives in the menu bar / system tray. Its transparent companion window floats on the desktop. Click your pet to wave, hold for 550 ms to jump, drag to move, and right-click for its menu. Movement beyond 6 pixels starts a drag and cancels the long press. During dragging, v2 pets look in the movement direction using all 16 gaze poses; v1 pets use their left/right movement rows. Position updates run approximately every 16 ms while pressed, and direction filtering prevents flickering when slowing or stopping. Close settings with **Done** to leave your pet hanging out. Quit from the tray when you're finished.
 
@@ -59,7 +59,7 @@ Settings, menus, dialogs, and errors support English (UK), Simplified Chinese, T
 
 Static previews and paused pets stop scheduling draws. Hidden pets stop cursor polling and automatic actions. Screen lock and system sleep suspend activity, and unlocking resumes it without overriding your show / hide choice. Fullscreen detection uses a local helper that checks the foreground window’s geometry; it never captures screen content or reads window titles.
 
-Settings and copied pets are stored in Electron's `userData` directory: `~/Library/Application Support/Pedex` on macOS and `%APPDATA%\Pedex` on Windows. There is no telemetry, account, remote content, or API key. Renderers are sandboxed with context isolation; the preload exposes only purpose-specific operations.
+Settings and copied pets stay in `~/Library/Application Support/Pedex` on macOS and `%APPDATA%\Pedex` on Windows. Petex has no telemetry.
 
 ## Optional extras
 
@@ -76,7 +76,11 @@ The default is one pet. Open **More** in settings to enable any extras you want.
 - **Library tools** lets you search names and descriptions, mark favourites and rename pets locally.
 - **Click through pets** sends clicks to the windows underneath your pets. Turn it off in the tray or in **More** to drag, click or stroke them again.
 
-All of this runs locally. No accounts, telemetry, network services or additional access permissions are needed.
+## Online catalogue
+
+In the GitHub build, turn on **Settings → More → Online catalogue** and choose **Browse pets**. Search by name, tag or creator, or filter for pets that follow the cursor. Select a pet to see its creator and licence, then choose **Download** to add it to your library.
+
+The catalogue is off by default. Browsing loads listings and previews from [CodexPets](https://codexpet.top/), and downloads come from its [GitHub collection](https://github.com/legeling/awesome-codex-pet). Search terms stay on your device. Downloaded pets work offline, even after you turn the catalogue off.
 
 ## Test and package
 

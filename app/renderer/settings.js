@@ -3,6 +3,7 @@ const $=id=>document.getElementById(id);
 const api=window.pedex;
 const {languages,translate}=globalThis.PetexI18n;
 const t=(key,values)=>translate(state?.locale||'en-GB',key,values);
+const catalog = api.listCatalog ? (await import('./catalog.js')).setupCatalog({api,t,toast,update}) : null;
 function localize() {
  document.documentElement.lang=state.locale;
  for(const node of document.querySelectorAll('[data-i18n]'))node.textContent=t(node.dataset.i18n);
@@ -156,6 +157,7 @@ function render(next) {
   $('gaze-description').hidden=pet.builtin||pet.spriteVersionNumber>=2;
   $('gaze-description').textContent=t('unsupportedGaze');
   renderExtras();renderShelf(changed);
+  catalog?.render(state);
 }
 function importMessage(results){
   if(!results?.length)return;

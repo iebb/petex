@@ -1,5 +1,5 @@
 const crypto = require('node:crypto');
-const FEATURES = Object.freeze(Object.fromEntries(['multiPet','interactions','personalities','roaming','toys','petting','routines','layouts','libraryTools','clickThrough'].map(key=>[key,false])));
+const FEATURES = Object.freeze(Object.fromEntries(['multiPet','interactions','personalities','roaming','toys','petting','routines','layouts','libraryTools','clickThrough','catalog'].map(key=>[key,false])));
 const MAX_PETS = 4;
 const plain = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const text = (value,max=80) => typeof value === 'string' ? value.trim().slice(0,max) : '';
@@ -24,11 +24,13 @@ function roamArea(value) {
   return {displayId:text(value.displayId),rect:{x,y,width:number(rect.width,.05,1-x,1-x),height:number(rect.height,.05,1-y,1-y)}};
 }
 function normalizeExtras(input={}) {
-  const features=plain(input.features),routine=plain(input.routine);
+  const features={...FEATURES},routine=plain(input.routine);
+  for (const key of Object.keys(features)) features[key]=input.features?.[key]===true;
+  if (process.mas) delete features.catalog;
   const petNames=Object.fromEntries(Object.entries(plain(input.petNames)).filter(([id,name])=>/^[\w-]{1,80}$/.test(id)&&text(name)).slice(0,1000).map(([id,name])=>[id,text(name)]));
   const placements=Object.fromEntries(Object.entries(plain(input.placements)).filter(([id,p])=>/^[\w-]{1,80}$/.test(id)&&placement(p)).slice(0,MAX_PETS).map(([id,p])=>[id,placement(p)]));
   const layouts=(Array.isArray(input.layouts)?input.layouts:[]).slice(0,20).filter(p=>p&&text(p.id)&&text(p.name)).map(p=>({id:text(p.id),name:text(p.name,50),primary:{petId:text(p.primary?.petId)||'miso',...profile(p.primary),primaryVisible:p.primary?.primaryVisible!==false,position:position(p.primary?.position)},companions:companions(p.companions),placements:Object.fromEntries(Object.entries(plain(p.placements)).filter(([id,v])=>/^[\w-]{1,80}$/.test(id)&&placement(v)).slice(0,MAX_PETS).map(([id,v])=>[id,placement(v)])),multiPet:p.multiPet===true,personalities:p.personalities===true}));
-  return {features:{...FEATURES,...Object.fromEntries(Object.keys(FEATURES).map(k=>[k,features[k]===true]))},primaryVisible:input.primaryVisible!==false,companions:companions(input.companions),roamArea:roamArea(input.roamArea),routine:{start:Math.round(number(routine.start,0,23,22)),end:Math.round(number(routine.end,0,23,7)),idleMinutes:Math.round(number(routine.idleMinutes,1,120,10))},layouts,placements,petNames,favourites:[...new Set((Array.isArray(input.favourites)?input.favourites:[]).filter(id=>typeof id==='string'&&/^[\w-]{1,80}$/.test(id)))].slice(0,1000)};
+  return {features,primaryVisible:input.primaryVisible!==false,companions:companions(input.companions),roamArea:roamArea(input.roamArea),routine:{start:Math.round(number(routine.start,0,23,22)),end:Math.round(number(routine.end,0,23,7)),idleMinutes:Math.round(number(routine.idleMinutes,1,120,10))},layouts,placements,petNames,favourites:[...new Set((Array.isArray(input.favourites)?input.favourites:[]).filter(id=>typeof id==='string'&&/^[\w-]{1,80}$/.test(id)))].slice(0,1000)};
 }
 function resting(routine,date,idleSeconds) {
   const hour=date.getHours(),night=routine.start===routine.end?false:routine.start<routine.end?hour>=routine.start&&hour<routine.end:hour>=routine.start||hour<routine.end;

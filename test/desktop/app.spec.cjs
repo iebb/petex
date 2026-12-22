@@ -577,3 +577,130 @@ test('saved layouts restore the pet group and preferences, and can be deleted',a
   await expect.poll(async()=>(await readState()).instances.filter(p=>p.active).length).toBe(2);const restored=await readState();expect(restored.settings.size).toBe(72);expect(restored.instances.find(p=>p.id===id).size).toBe(96);expect(restored.instances.find(p=>p.id===id).behaviour).toBe('quiet');
   await settingsPage.evaluate(id=>window.pedex.removeLayout(id),layout.id);expect((await readState()).settings.layouts).toHaveLength(0);
 });
+
+async function mockCatalogue() {
+  const sprite=await fs.readFile(path.join(root,'codex','pets','fixture','spritesheet.webp'));
+  const thumb=await sharp(sprite).extract({left:0,top:0,width:192,height:208}).png().toBuffer();
+  await application.evaluate((_,[thumb,atlas])=>{
+    const items=Array.from({length:28},(_,i)=>({
+      slug:'pet-'+i, name:'Moss '+i, spriteVersionNumber:i===0?2:1,
+      primary_category:i===0?'Animals':'Robots',author:'Ari',tags:['forest'],
+      localized_names:{en:'Moss '+i,zh:'小绿'+i},license:'Original example art',
+      description:'<b>Text only</b>',previewImage:'https://other.test/untrusted'
+    }));
+    globalThis.requests=[];
+    globalThis.fetch=async (url,{signal})=>{
+      globalThis.requests.push(url);
+      if(globalThis.offline) throw new Error('Network offline');
+      if(url==='https://codexpet.top/pets.json')return Response.json(items);
+      if(url.endsWith('/thumbnail.webp'))return new Response(Buffer.from(thumb,'base64'));
+      if(url.endsWith('/pet.json'))return Response.json({displayName:'Moss',spriteVersionNumber:2,spritesheetPath:'spritesheet.webp'});
+      if(url.endsWith('/spritesheet.webp')){
+        if(globalThis.slow)return new Promise((_,reject)=>signal.addEventListener('abort',()=>{
+          globalThis.cancelled=true;reject(signal.reason);
+        }));
+        return new Response(Buffer.from(atlas,'base64'));
+      }
+      throw new Error('Unexpected request');
+    };
+  },[thumb.toString('base64'),sprite.toString('base64')]);
+}
+
+test('online catalogue is opt-in, filters locally and keeps a validated pet offline',async()=>{
+  await mockCatalogue();
+  const p=settingsPage;
+  expect(await petPage.evaluate(()=>typeof window.pedex.listCatalog)).toBe('undefined');
+  const blocked=await p.evaluate(async()=>{
+    const api=window.pedex;
+    return Promise.all([api.listCatalog(),api.previewCatalogPet('pet-0'),api.installCatalogPet('pet-0')].map(task=>task.then(()=>false,()=>true)));
+  });
+  expect(blocked).toEqual([true,true,true]);
+  await expect(p.locator('#open-catalog')).toBeHidden();
+  await p.locator('#more summary').click();
+  await p.locator('#feature-catalog').check({force:true});
+  await expect(p.locator('#browse-here')).toBeVisible();
+  await p.reload();
+  await expect(p.locator('#open-catalog')).toBeVisible();
+  expect(await application.evaluate(()=>globalThis.requests)).toEqual([]);
+  await p.locator('#open-catalog').click();
+  await expect(p.locator('#catalog-meta')).toHaveText('24 of 28 pets');
+  await expect(p.locator('.catalog-card img').first()).toBeVisible();
+  expect(await application.evaluate(()=>globalThis.requests.length)).toBeLessThan(25);
+  await p.locator('#catalog-more').click();
+  await expect(p.locator('.catalog-card')).toHaveCount(28);
+  await p.locator('#catalog-category').selectOption('Robots');
+  await p.locator('#catalog-v2').check();
+  await expect(p.locator('#catalog-clear')).toBeVisible();
+  await p.locator('#catalog-clear').click();
+  await p.locator('#catalog-search').fill('小绿0 forest ari');
+  await p.locator('#catalog-v2').check();
+  await expect(p.locator('.catalog-card')).toHaveCount(1);
+  await p.locator('.catalog-card').click();
+  await expect(p.locator('#catalog-description')).toHaveText('<b>Text only</b>');
+  await expect(p.locator('#catalog-license')).toHaveText('Original example art');
+  await p.keyboard.press('Escape');
+  await expect(p.locator('#catalog-search')).toHaveValue('小绿0 forest ari');
+  await p.locator('.catalog-card').click();
+  await p.locator('#catalog-install').click();
+  await expect(p.locator('#catalog-dialog')).toBeHidden();
+  await expect(p.locator('#pet-name')).toHaveText('Moss');
+  await expect(p.locator('#pet-count')).toHaveText('2');
+  const requests=await application.evaluate(()=>globalThis.requests);
+  expect(requests.filter(u=>u.endsWith('pets.json'))).toHaveLength(1);
+  expect(requests.every(u=>!u.includes('?')&&!u.includes('forest')&&!u.includes('other.test'))).toBe(true);
+  await p.locator('#open-catalog').click();
+  await p.locator('.catalog-card').first().click();
+  await expect(p.locator('#catalog-install')).toHaveText('Show pet');
+  await p.locator('#catalog-install').click();
+  await p.locator('#more summary').click();
+  await p.locator('#extras-off').click();
+  await expect(p.locator('#open-catalog')).toBeHidden();
+  await expect(p.locator('#feature-catalog')).not.toBeChecked();
+  const state=await readState();
+  expect(state.pets.find(p=>p.id===state.settings.petId).catalogSlug).toBe('pet-0');
+  expect(state.settings.features.catalog).toBe(false);
+});
+
+test('catalogue handles offline retry and cancels requests when closed or disabled',async()=>{
+  await mockCatalogue();
+  const p=settingsPage;
+  await application.evaluate(()=>{globalThis.offline=true;});
+  await extras({catalog:true});
+  await p.locator('#open-catalog').click();
+  await expect(p.locator('#catalog-retry')).toBeVisible();
+  await application.evaluate(()=>{globalThis.offline=false;globalThis.slow=true;});
+  await p.locator('#catalog-retry').click();
+  for(const disable of [false,true]){
+    await p.locator('.catalog-card').first().click();
+    await p.locator('#catalog-install').click();
+    await expect.poll(()=>application.evaluate(()=>globalThis.requests.some(u=>u.endsWith('spritesheet.webp')))).toBe(true);
+    if(disable)await extras({});
+    else await p.locator('#catalog-close').click();
+    await expect(p.locator('#catalog-dialog')).toBeHidden();
+    await expect.poll(()=>application.evaluate(()=>globalThis.cancelled)).toBe(true);
+    if(!disable){
+      await application.evaluate(()=>{globalThis.requests=[];globalThis.cancelled=false;});
+      await p.locator('#open-catalog').click();
+    }
+  }
+  await expect(p.locator('#pet-count')).toHaveText('1');
+  expect(await fs.readdir(path.join(root,'data','pets'))).toEqual([]);
+});
+
+test('Store mode rejects stale catalogue settings and blocks requests in the main process',async()=>{
+  await mockCatalogue();
+  await extras({catalog:true});
+  await application.evaluate(()=>{process.mas=true;});
+  await settingsPage.reload();
+  await settingsPage.locator('#more summary').click();
+  await expect(settingsPage.locator('#catalog-setting')).toBeHidden();
+  await expect(settingsPage.locator('#open-catalog')).toBeHidden();
+  await extras({catalog:true});
+  expect((await readState()).settings.features.catalog).toBeUndefined();
+  expect(await settingsPage.evaluate(async()=>{
+    const api=window.pedex;
+    if(!api.listCatalog)return true;
+    return (await Promise.allSettled([api.listCatalog(),api.previewCatalogPet('pet-0'),api.installCatalogPet('pet-0')])).every(r=>r.status==='rejected');
+  })).toBe(true);
+  expect(await application.evaluate(()=>globalThis.requests)).toEqual([]);
+});

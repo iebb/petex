@@ -9,6 +9,7 @@ const {DesktopPets}=require('./desktop.cjs');
 const {MAX_PETS,newCompanion}=require('./preferences.cjs');
 const {FullscreenMonitor} = require('./fullscreen.cjs');
 const {resolveLocale,translate,localizeError} = require('./locales.js');
+if (!process.mas) require('./catalog-locales.js');
 
 // Keep the original library location so renaming the app preserves existing pets.
 app.setPath('userData', process.env.PEDEX_DATA_DIR || path.join(app.getPath('appData'), 'Pedex'));
@@ -18,6 +19,11 @@ protocol.registerSchemesAsPrivileged([{scheme: 'pet-asset', privileges: {standar
 const locked = app.requestSingleInstanceLock();
 if (!locked) app.quit();
 let library, settings, pets = [], petWindow, settingsWindow, areaWindow, desktop, tray, quitting = false;
+let catalog;
+function closeCatalog() {
+  catalog?.close();
+  catalog = null;
+}
 let queue = Promise.resolve();
 let screenAwake=true, fullscreenHidden=false, fullscreenMonitor, fullscreenTimer=null, shortcutAvailable=false, shortcutEnabled=null,activityReady=false,fullscreenQuery=null,fullscreenIndex=0;
 const fullscreenDisplays=new Set();
@@ -42,7 +48,7 @@ const selectedPet = () => pets.find(p => p.id === settings.petId) || pets[0];
 function snapshot(win) {
   const instance=desktop?.fromWindow(win);
   const instances=desktop?[...desktop.instances.values()].map(p=>({id:p.id,petId:desktop.config(p).petId,size:desktop.config(p).size,behaviour:desktop.config(p).behaviour,visible:desktop.config(p).visible,active:desktop.active(p),activity:p.activity,bounds:p.win.getBounds()})):[];
-  return {settings:instance?desktop.config(instance):settings,pets,instanceId:instance?.id,instances,displays:screen.getAllDisplays().map(d=>({id:String(d.id),name:d.label||String(d.id),workArea:d.workArea})),platform:process.platform,version:app.getVersion(),locale:locale(),petActive:instance?desktop.active(instance):petActive(),screenAwake,activityReady,fullscreenHidden,resting:desktop?.routineResting||false,shortcutAvailable,fullscreenAvailable:!!fullscreenMonitor?.available,codexImports:!process.mas,loginAvailable:app.isPackaged&&!process.env.PEDEX_DATA_DIR};
+  return {settings:instance?desktop.config(instance):settings,pets,instanceId:instance?.id,instances,displays:screen.getAllDisplays().map(d=>({id:String(d.id),name:d.label||String(d.id),workArea:d.workArea})),platform:process.platform,version:app.getVersion(),locale:locale(),petActive:instance?desktop.active(instance):petActive(),screenAwake,activityReady,fullscreenHidden,resting:desktop?.routineResting||false,shortcutAvailable,fullscreenAvailable:!!fullscreenMonitor?.available,codexImports:!process.mas,catalogAvailable:!process.mas,loginAvailable:app.isPackaged&&!process.env.PEDEX_DATA_DIR};
 }
 function broadcast() {
   if(quitting)return;
@@ -81,6 +87,7 @@ function configureFullscreen() {
 }
 function applySettings(reflow=false) {
   if(quitting||!desktop)return;
+  if (process.mas || !settings.features.catalog) closeCatalog();
   if(!settings.features.roaming&&areaWindow&&!areaWindow.isDestroyed())areaWindow.close();
   desktop.apply(reflow);configureShortcut();configureFullscreen();updateApplicationMenu();broadcast();
 }
@@ -99,11 +106,15 @@ function windowColours() {
 function showSettings() {
   if(quitting)return;
   if (settingsWindow && !settingsWindow.isDestroyed()) { settingsWindow.show(); settingsWindow.focus(); return; }
-  settingsWindow = new BrowserWindow({width: 700, height: 740, minWidth: 580, minHeight: 510, title: 'Petex', backgroundColor: windowColours().color, titleBarStyle: 'hidden', ...(process.platform === 'darwin' ? {trafficLightPosition: {x: 16, y: 15}} : {titleBarOverlay: {...windowColours(), height: 42}}), autoHideMenuBar: true, show: false, webPreferences: windowOptions()});
+  const webPreferences = windowOptions();
+  if (!process.mas) webPreferences.additionalArguments = ['--petex-catalog'];
+  settingsWindow = new BrowserWindow({width: 700, height: 740, minWidth: 580, minHeight: 510, title: 'Petex', backgroundColor: windowColours().color, titleBarStyle: 'hidden', ...(process.platform === 'darwin' ? {trafficLightPosition: {x: 16, y: 15}} : {titleBarOverlay: {...windowColours(), height: 42}}), autoHideMenuBar: true, show: false, webPreferences});
   secure(settingsWindow);
+  settingsWindow.webContents.on('did-start-loading', closeCatalog);
+  settingsWindow.webContents.on('render-process-gone', closeCatalog);
   settingsWindow.loadFile(rendererPath('settings.html'));
   settingsWindow.once('ready-to-show', () => {settingsWindow.show(); settingsWindow.focus();});
-  settingsWindow.on('closed', () => {settingsWindow = null;});
+  settingsWindow.on('closed', () => {closeCatalog();settingsWindow = null;});
 }
 function updateTray() {
   if(!tray||!settings)return;
@@ -166,6 +177,44 @@ function configureIPC() {
   const both=()=>[...desktop.windows,settingsWindow,areaWindow].filter(Boolean);
   const settingsOnly = () => [settingsWindow].filter(Boolean);
   handler('state:get',both,function(){return snapshot(this);});
+  if (!process.mas) {
+    const checkEnabled = () => {
+      if (process.mas || !settings.features.catalog || quitting) throw new Error(t('catalogOff'));
+    };
+    const active = () => {
+      checkEnabled();
+      if (!catalog) throw new Error(t('catalogOff'));
+      return catalog;
+    };
+    handler('catalog:list', settingsOnly, async (force = false) => {
+      checkEnabled();
+      if (!catalog) {
+        const {PublicCatalog} = require('./catalog.cjs');
+        catalog = new PublicCatalog();
+      }
+      return catalog.list({force:force === true});
+    });
+    handler('catalog:close', settingsOnly, closeCatalog);
+    handler('catalog:preview', settingsOnly, async slug => {
+      const png = await active().fetchPreview(slug);
+      return 'data:image/png;base64,' + png.toString('base64');
+    });
+    handler('catalog:install', settingsOnly, async slug => {
+      const session = active();
+      // A slow download must not block Settings, including the off switch.
+      const {manifest, bytes, source} = await session.download(slug);
+      return enqueue(async () => {
+        if (active() !== session) throw new Error(t('catalogOff'));
+        const result = await library.importSprite(manifest, bytes, source);
+        await reloadPets();
+        settings.petId = result.pet.id;
+        settings.visible = settings.primaryVisible = true;
+        applySettings();
+        await library.saveSettings(settings);
+        return result;
+      });
+    });
+  }
   handler('settings:update', settingsOnly, patch => enqueue(async () => {
     if (!patch || typeof patch !== 'object') throw new Error('Invalid settings.');
     const permitted = ['petId', 'size', 'alwaysOnTop', 'motion', 'randomAnimations', 'followCursor', 'launchAtLogin', 'visible', 'behaviour', 'hideFullscreen', 'snapEdges', 'shortcut', 'language','features','primaryVisible','companions','routine','roamArea','favourites','petNames'];
@@ -299,7 +348,7 @@ async function showAreaPicker(){
 app.on('second-instance', showSettings);
 app.on('activate', () => {if (library) showSettings();});
 app.on('window-all-closed', () => {});
-app.on('before-quit',()=>{quitting=true;desktop?.dispose();clearInterval(fullscreenTimer);fullscreenMonitor?.stop();globalShortcut.unregisterAll();});
+app.on('before-quit',()=>{quitting=true;closeCatalog();desktop?.dispose();clearInterval(fullscreenTimer);fullscreenMonitor?.stop();globalShortcut.unregisterAll();});
 if (locked) app.whenReady().then(async () => {
   library = new Library(app.getPath('userData')); await library.init();
   settings = await library.settings(); await reloadPets();

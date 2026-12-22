@@ -11,7 +11,7 @@
     "dev": "electron .",
     "test": "node --test test/*.test.cjs",
     "test:desktop": "node -e \"require('electron')\" && playwright test",
-    "check": "node --check app/main.cjs && node --check app/library.cjs && node --check app/preload.cjs && node --check app/renderer/settings.js && node --check app/renderer/pet.js && npm test",
+    "check": "node --check app/main.cjs && node --check app/library.cjs && node --check app/catalog.cjs && node --check app/preload.cjs && node --check app/renderer/settings.js && node --check app/renderer/pet.js && npm test",
     "pack": "electron-builder --dir",
     "dist:mac": "node scripts/distribution.cjs mac",
     "dist:win": "node scripts/distribution.cjs win --x64",
@@ -69,6 +69,7 @@
       "app/native/**/*"
     ],
     "beforePack": "scripts/before-pack.cjs",
+    "afterPack": "scripts/check-catalog-package.cjs",
     "mas": {
       "appId": "ad.neko.petex",
       "identity": "Kitta Ltd (7P8CLHDH5G)",

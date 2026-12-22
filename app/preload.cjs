@@ -16,6 +16,12 @@ contextBridge.exposeInMainWorld('pedex', {
   importDropped: files => invoke('pets:import-dropped', Array.from(files).map(file => webUtils.getPathForFile(file)).filter(Boolean)),
   importBuiltins: () => invoke('pets:import-builtins'),
   discoverPets: () => invoke('pets:discover'),
+  ...(!process.mas && process.argv.includes('--petex-catalog') ? {
+    listCatalog: force => invoke('catalog:list', force),
+    previewCatalogPet: slug => invoke('catalog:preview', slug),
+    installCatalogPet: slug => invoke('catalog:install', slug),
+    closeCatalog: () => invoke('catalog:close'),
+  } : {}),
   removePet: id => invoke('pets:remove', id),
   exportPets: kind => invoke('pets:export', kind),
   home: () => invoke('pet:home'),
