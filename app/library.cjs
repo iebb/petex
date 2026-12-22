@@ -9,6 +9,36 @@ const {normalizeExtras} = require('./preferences.cjs');
 const MAX_IMAGE = 32 * 1024 * 1024;
 const MAX_MANIFEST = 64 * 1024;
 const MAX_BACKUP = 256 * 1024 * 1024;
+// Shelf previews only need the first pose. Bound concurrent atlas decodes and
+// keep a small in-memory cache, so revisiting Settings never writes artwork.
+class Thumbnails {
+  constructor() {
+    this.cache=new Map();
+    this.pending=new Map();
+    this.workers=[Promise.resolve(),Promise.resolve()];
+  }
+  get(file, fingerprint) {
+    const key=file+'#'+fingerprint;
+    if(this.cache.has(key)){
+      const bytes=this.cache.get(key);
+      this.cache.delete(key);
+      this.cache.set(key,bytes);
+      return Promise.resolve(bytes);
+    }
+    if(this.pending.has(key))return this.pending.get(key);
+    const job=this.workers.shift().then(async()=>{
+      const bytes=await readBounded(file,MAX_IMAGE);
+      const png=await sharp(bytes,{limitInputPixels:1536*2288})
+        .extract({left:0,top:0,width:192,height:208}).png().toBuffer();
+      if(this.cache.size>=48)this.cache.delete(this.cache.keys().next().value);
+      this.cache.set(key,png);
+      return png;
+    }).finally(()=>this.pending.delete(key));
+    this.pending.set(key,job);
+    this.workers.push(job.catch(()=>{}));
+    return job;
+  }
+}
 const DEFAULTS = Object.freeze({ petId: 'miso', size: 160, alwaysOnTop: true, motion: true, randomAnimations: true, behaviour: 'calm', followCursor: true, launchAtLogin: false, visible: true, hideFullscreen: false, snapEdges: true, shortcut: true, language: 'auto', position: null });
 const BUILTIN = Object.freeze({ id: 'miso', displayName: 'Miso', description: 'Built-in cat.', builtin: true, spriteVersionNumber: 2 });
 function normalizeSettings(input = {}) {
@@ -204,4 +234,4 @@ class Library {
     return candidates;
   }
 }
-module.exports = {Library, DEFAULTS, normalizeSettings, safeRelative, parseManifest, validateSprite, readPackage};
+module.exports = {Library, Thumbnails, DEFAULTS, normalizeSettings, safeRelative, parseManifest, validateSprite, readPackage};

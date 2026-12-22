@@ -10,7 +10,23 @@ function snapPosition(bounds,area,threshold=14) {
   }
   return position;
 }
+// Keep the original grab point while crossing a shared edge. At an outer edge
+// (or a gap between displays) keep the pet in reach. A drop always fits on one
+// display, including displays to the left of or above the primary display.
+function dragPosition(bounds, area, displays) {
+  const position=clamp(bounds,area);
+  for (const [axis,extent,other,span] of [['x','width','y','height'],['y','height','x','width']]) {
+    if (position[axis]===bounds[axis]) continue;
+    const before=bounds[axis]<position[axis];
+    const edge=area[axis]+(before?0:area[extent]);
+    const across=displays.some(({workArea:next})=>
+      next[axis]+(before?next[extent]:0)===edge &&
+      bounds[other]>=next[other] && bounds[other]+bounds[span]<=next[other]+next[span]);
+    if (across) position[axis]=bounds[axis];
+  }
+  return position;
+}
 function walkTarget(bounds,area,direction,distance) {
   return clamp({...bounds,x:bounds.x+(direction==='running-left'?-distance:distance)},area);
 }
-module.exports={snapPosition,walkTarget};
+module.exports={snapPosition,walkTarget,dragPosition};

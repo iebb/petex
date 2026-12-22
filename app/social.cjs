@@ -1,4 +1,23 @@
 const centre = b=>({x:b.x+b.width/2,y:b.y+b.height/2});
+const INTERACTIONS=['greet','follow','chase','jump'];
+function choosePair(candidates) {
+  // Prefer pets that have waited longest. Break ties by proximity so an
+  // isolated pet never calls another one across the desktop.
+  let best=null;
+  for(let i=0;i<candidates.length;i++)for(const b of candidates.slice(i+1)){
+    const a=candidates[i];
+    if(a.display!==b.display)continue;
+    const ac=centre(a.bounds),bc=centre(b.bounds);
+    const distance=Math.hypot(ac.x-bc.x,ac.y-bc.y);
+    if(distance>=800)continue;
+    const oldest=Math.min(a.lastSocial,b.lastSocial),newest=Math.max(a.lastSocial,b.lastSocial);
+    if(!best||oldest<best.oldest||(oldest===best.oldest&&
+      (newest<best.newest||(newest===best.newest&&distance<best.distance)))){
+      best={pair:[a,b],oldest,newest,distance};
+    }
+  }
+  return best?.pair;
+}
 function overlaps(a,b,gap=8) { return a.x<b.x+b.width-gap&&a.x+a.width-gap>b.x&&a.y<b.y+b.height-gap&&a.y+a.height-gap>b.y; }
 function clamp(bounds,area) {return {x:Math.round(Math.max(area.x,Math.min(bounds.x,area.x+area.width-bounds.width))),y:Math.round(Math.max(area.y,Math.min(bounds.y,area.y+area.height-bounds.height))) };}
 function freeTarget(origin,target,others,area) {
@@ -35,4 +54,4 @@ function planInteraction(a,b,kind='greet') {
   }
   return {kind,ids:[a.id,b.id],steps,duration:4800};
 }
-module.exports={centre,clamp,overlaps,freeTarget,planInteraction};
+module.exports={centre,clamp,overlaps,freeTarget,planInteraction,choosePair,INTERACTIONS};

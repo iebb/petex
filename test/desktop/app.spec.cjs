@@ -174,6 +174,38 @@ test('supports 48 px pets and persists the smaller size',async()=>{
   await expect.poll(()=>application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.getTitle()==='Petex pet').getBounds().width)).toBe(80);
   await expect.poll(async()=>JSON.parse(await fs.readFile(path.join(root,'data','settings.json'),'utf8')).size).toBe(48);
 });
+test('dragging crosses displays, remembers the destination and obeys an explicit roaming area',async()=>{
+  // Split a real desktop into two virtual displays so the native window can
+  // actually move in both directions even on single-screen CI runners.
+  const seam=await application.evaluate(({screen})=>{
+    const work=screen.getPrimaryDisplay().workArea;
+    const split=Math.floor(work.width/2);
+    const left={id:41,workArea:{...work,width:split}};
+    const right={id:42,workArea:{...work,x:work.x+split,width:work.width-split}};
+    screen.getAllDisplays=()=>[left,right];
+    screen.getDisplayNearestPoint=point=>point.x<right.workArea.x?left:right;
+    screen.getDisplayMatching=b=>screen.getDisplayNearestPoint({x:b.x+b.width/2});
+    screen.emit('display-metrics-changed',{},right,['bounds']);
+    return right.workArea.x;
+  });
+  await settingsPage.evaluate(()=>window.pedex.updateSettings({size:80,snapEdges:false}));
+  const origin=(await readState()).instances[0].bounds;
+  await application.evaluate(({screen},b)=>{
+    globalThis.dragPoint={x:b.x+50,y:b.y+42};screen.getCursorScreenPoint=()=>({...globalThis.dragPoint});
+  },origin);
+  await petPage.evaluate(()=>window.pedex.pressStart());
+  const aim=x=>application.evaluate((_,value)=>{globalThis.dragPoint.x=value;},x);
+  const currentX=async()=>(await readState()).instances[0].bounds.x;
+  await aim(seam+6);await expect.poll(currentX).toBe(seam-44);
+  await aim(seam-6);await expect.poll(currentX).toBe(seam-56);
+  await aim(seam-145);await petPage.evaluate(()=>window.pedex.pressEnd());
+  await expect.poll(currentX).toBe(seam-195);
+  expect((await readState()).settings.placements.primary.displayId).toBe('41');
+  await settingsPage.evaluate(()=>window.pedex.updateSettings({features:{roaming:true},roamArea:{displayId:'41'}}));
+  await petPage.evaluate(()=>window.pedex.pressStart());
+  await aim(seam+140);await petPage.evaluate(()=>window.pedex.pressEnd());
+  expect(await currentX()).toBe(seam-112);
+});
 
 test('GitHub link opens the project repository in the external browser',async()=>{
   await application.evaluate(({shell})=>{shell.openExternal=async url=>{globalThis.openedRepository=url;};});
@@ -384,6 +416,20 @@ test('social greetings are opt-in, coordinate both pets, and stop when disabled'
   for(const page of pages)await expect.poll(()=>page.evaluate(()=>globalThis.socialActions.includes('waving')),{timeout:7000}).toBe(true);
   await extras({multiPet:true,interactions:false});expect(await settingsPage.evaluate(()=>window.pedex.interact())).toBe(false);
 });
+test('the interaction picker makes both pets jump once and respects quiet mode',async()=>{
+  await extras({multiPet:true,interactions:true});await addMiso();
+  await settingsPage.locator('#more summary').click();
+  const pages=application.windows().filter(page=>page.url().endsWith('pet.html'));
+  expect(pages).toHaveLength(2);
+  for(const page of pages)await page.evaluate(()=>{globalThis.actions=[];window.pedex.onAction(v=>globalThis.actions.push(v));});
+  expect(await settingsPage.evaluate(()=>window.pedex.interact('invalid'))).toBe(false);
+  await settingsPage.locator('#interaction').selectOption('jump');
+  await settingsPage.locator('#interact-now').click();
+  for(const page of pages)await expect.poll(()=>page.evaluate(()=>globalThis.actions)).toEqual(['jumping']);
+  await settingsPage.locator('#behaviour').selectOption('quiet');
+  await expect(settingsPage.locator('#interact-now')).toBeDisabled();
+  expect(await settingsPage.evaluate(()=>window.pedex.interact('chase'))).toBe(false);
+});
 test('a toy appears only when requested and disappears when animations pause',async()=>{
   expect(await settingsPage.evaluate(()=>window.pedex.throwBall())).toBe(false);
   await extras({toys:true,multiPet:true});expect(application.windows().some(p=>p.url().endsWith('toy.html'))).toBe(false);
@@ -429,7 +475,97 @@ test('library tools search, favourite and rename locally without adding permanen
   await settingsPage.locator('#rename-pet').fill('Nori');await settingsPage.locator('#rename-save').click();await expect(settingsPage.locator('h1')).toHaveText('Nori');
   await settingsPage.locator('#favourite-pet').click();await settingsPage.locator('#only-favourites').check();await expect(settingsPage.getByRole('button',{name:'Choose Miso',exact:true})).toBeHidden();
   await settingsPage.locator('#pet-search').fill('missing');await expect(settingsPage.getByRole('button',{name:'Choose Nori',exact:true})).toBeHidden();
+  await expect(settingsPage.locator('#no-pets')).toContainText('No matching pets');
+  await settingsPage.locator('#clear-search').click();
+  await expect(settingsPage.locator('#pet-search')).toBeFocused();
+  await expect(settingsPage.locator('#only-favourites')).not.toBeChecked();
+  await expect(settingsPage.getByRole('button',{name:'Choose Miso',exact:true})).toBeVisible();
   await extras({});await expect(settingsPage.locator('#library-tools')).toBeHidden();await expect(settingsPage.getByRole('button',{name:'Choose Miso',exact:true})).toBeVisible();await expect(settingsPage.getByRole('button',{name:'Choose Nori',exact:true})).toBeVisible();
+});
+test('library previews load on demand, keyboard navigation and filters keep the selected pet in view',async()=>{
+  const source=path.join(root,'codex','pets','fixture','spritesheet.webp');
+  for(let i=0;i<15;i++){
+    const dir=path.join(root,'data','pets',`10000000-0000-4000-8000-${String(i).padStart(12,'0')}`);
+    await fs.mkdir(dir,{recursive:true});
+    await fs.copyFile(source,path.join(dir,'spritesheet.webp'));
+    await fs.writeFile(path.join(dir,'pet.json'),JSON.stringify({displayName:'Pet '+i,description:'Description '+i,spriteVersionNumber:2}));
+  }
+  // Import an additional pet through the normal picker to rescan the library.
+  await settingsPage.getByRole('button',{name:'Import from Codex'}).click();
+  await expect(settingsPage.locator('#pet-count')).toHaveText('17');
+  await settingsPage.getByRole('button',{name:'Choose Miso'}).click();
+  await expect(settingsPage.locator('h1')).toHaveText('Miso');
+  await settingsPage.addInitScript(()=>{
+    globalThis.decoded=[];
+    const decode=HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode=async function(){
+      await decode.call(this);
+      globalThis.decoded.push([this.naturalWidth,this.naturalHeight]);
+    };
+  });
+  await settingsPage.reload();
+  const shelf=settingsPage.locator('#pet-list');
+  await expect(settingsPage.locator('#shelf-next')).toBeVisible();
+  const card=settingsPage.getByRole('button',{name:'Choose Pet 0',exact:true});
+  await expect.poll(()=>card.locator('canvas').evaluate(c=>c.getContext('2d').getImageData(192,208,1,1).data[3])).toBe(255);
+  const decoded=await settingsPage.evaluate(()=>globalThis.decoded);
+  expect(decoded.length).toBeGreaterThan(0);expect(decoded.length).toBeLessThan(15);
+  for(const size of decoded)expect(size).toEqual([192,208]);
+  await settingsPage.locator('#shelf-next').click();
+  await expect.poll(()=>shelf.evaluate(n=>n.scrollLeft)).toBeGreaterThan(300);
+  await settingsPage.locator('#shelf-back').click();
+  await expect.poll(()=>shelf.evaluate(n=>n.scrollLeft)).toBe(0);
+  await card.press('End');
+  await expect(shelf.locator('.add-card')).toBeFocused();
+  await settingsPage.keyboard.press('ArrowLeft');await settingsPage.keyboard.press('Enter');
+  await expect(shelf.locator('.selected')).toBeFocused();
+  await expect(shelf.locator('.selected')).toBeInViewport({ratio:.99});
+  await extras({libraryTools:true});
+  await settingsPage.locator('#pet-search').fill('description 9');
+  await expect(settingsPage.locator('#pet-count')).toHaveText('1 / 17');
+  await expect(settingsPage.getByRole('button',{name:'Choose Pet 9',exact:true})).toBeVisible();
+});
+test('click-through protects every pet from mouse input and can be undone from the tray',async()=>{
+  await extras({multiPet:true,petting:true});await addMiso();
+  await application.evaluate(({Menu,BrowserWindow,screen})=>{
+    const build=Menu.buildFromTemplate;
+    Menu.buildFromTemplate=function(items){
+      const menu=build.call(this,items);
+      if(items[0]?.label?.startsWith('Petex ·'))globalThis.testTray=menu;
+      return menu;
+    };
+    globalThis.mouseIgnored={};
+    for(const w of BrowserWindow.getAllWindows().filter(w=>w.webContents.getURL().endsWith('pet.html'))){
+      const original=w.setIgnoreMouseEvents.bind(w);
+      w.setIgnoreMouseEvents=(ignore,opts)=>{globalThis.mouseIgnored[w.id]=ignore;original(ignore,opts);};
+    }
+    globalThis.cursorReads=0;const get=screen.getCursorScreenPoint.bind(screen);
+    screen.getCursorScreenPoint=()=>{globalThis.cursorReads++;return get();};
+  });
+  await settingsPage.evaluate(()=>window.pedex.updateSettings({followCursor:false}));
+  await settingsPage.locator('#more summary').click();
+  await settingsPage.locator('#feature-clickThrough').check({force:true});
+  await expect(settingsPage.locator('#click-through-hint')).toBeVisible();
+  const windows=application.windows().filter(p=>p.url().endsWith('pet.html'));
+  const before=(await readState()).instances.map(p=>p.bounds);
+  await application.evaluate(()=>{globalThis.cursorReads=0;});
+  for(const page of windows){
+    expect(await page.evaluate(async()=>{await window.pedex.hit(true);await window.pedex.pressStart();return window.pedex.stroke();})).toBe(false);
+  }
+  await application.evaluate(()=>new Promise(resolve=>setTimeout(resolve,200)));
+  expect(await application.evaluate(()=>globalThis.cursorReads)).toBe(0);
+  expect(await application.evaluate(()=>Object.values(globalThis.mouseIgnored))).toEqual([true,true]);
+  expect((await readState()).instances.map(p=>p.bounds)).toEqual(before);
+  await application.evaluate(()=>globalThis.testTray.items.find(item=>item.label==='Click through pets').click());
+  await expect(settingsPage.locator('#feature-clickThrough')).not.toBeChecked();
+  await expect(settingsPage.locator('#feature-petting')).toBeEnabled();
+  await petPage.evaluate(()=>window.pedex.pressStart());
+  expect(await application.evaluate(()=>Object.values(globalThis.mouseIgnored))).toContain(false);
+  await petPage.evaluate(()=>window.pedex.pressEnd());
+  await settingsPage.evaluate(()=>window.pedex.updateSettings({primaryVisible:false}));
+  await expect(settingsPage.locator('#presence')).toHaveText('Hidden');
+  await settingsPage.getByRole('button',{name:'Choose Miso'}).click();
+  await expect.poll(async()=>(await readState()).petActive).toBe(true);
 });
 test('saved layouts restore the pet group and preferences, and can be deleted',async()=>{
   await extras({multiPet:true,personalities:true,layouts:true});await addMiso();

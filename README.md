@@ -45,6 +45,10 @@ The sprite sheet must be a static PNG or WebP, smaller than 32 MB, inside the pe
 
 ## Simple settings
 
+Settings follows your system’s light or dark appearance. For larger collections, use the arrows beside the pets or focus a pet and use the arrow keys. Press Enter to select it. Only nearby thumbnails load as you browse.
+
+You can drag a pet between displays. Drop it near an edge to snap it into place. If you set a roaming area, the pet stays inside it.
+
 Pet size (48–240 px), always on top, animations, cursor gaze, launch at login, and show / hide. Choose **Quiet**, **Calm**, or **Playful** behaviour. Calm leaves 45–120 seconds between actions; Playful uses 15–40 seconds. Waves and looking around are more common than jumps or sad poses. Occasional short walks move the pet within its current display. Clicking, dragging, pausing, or hiding interrupts a walk. Quiet keeps the idle animation and manual interactions without automatic actions.
 
 **Snap to edges** gently snaps a released drag near a display edge. **Hide in fullscreen** temporarily hides the pet while another app fills its display. The pet returns when fullscreen ends, preserving your show / hide preference. **⌘⇧P** on macOS or **Ctrl+Shift+P** on Windows toggles visibility globally; turn the shortcut off if you prefer. Settings reports if another app already uses it. **Reset position** restores a misplaced pet to the primary display. Positions stay within a connected display’s work area.
@@ -62,14 +66,15 @@ Settings and copied pets are stored in Electron's `userData` directory: `~/Libra
 The default is one pet. Open **More** in settings to enable any extras you want. Each feature has its own switch. **Turn off extras** returns to the simple experience and keeps saved preferences for later.
 
 - **Multiple pets** adds up to four pets to the desktop, including copies of the same pet. Dismissing one leaves its artwork in the library. Each pet can be shown or hidden independently.
-- **Pet interactions** lets nearby pets greet, follow, briefly chase, and jump together. Quiet pets sit these interactions out. **Greet** previews an interaction; dragging interrupts it.
+- **Pet interactions** lets nearby pets greet, follow, chase and jump together. Choose an interaction in **Desktop pets** and press **Play** to try it. Automatic interactions give other pets a turn. Quiet pets sit these interactions out.
 - **Individual preferences** gives additional pets their own size, behaviour and cursor gaze. Otherwise they share the main settings.
 - **Roaming area** chooses a display or lets you draw the area pets can occupy. Saved positions adapt when displays are disconnected or reconnected.
 - **Toys** adds a ball when you choose **Throw a ball**. Drag and release to throw it again. Active pets investigate it; the ball disappears after a short time or when pets are paused or hidden.
 - **Petting** reacts when you hold Shift and stroke a pet from side to side. Ordinary dragging still moves it.
 - **Daily routines** quiet automatic actions during your chosen local hours or after inactivity. Clicking and dragging remain available. Equal start and end hours disable the time window.
 - **Saved layouts** stores named groups, positions, sizes and behaviour. Restore or delete a layout whenever you like.
-- **Library tools** adds search, favourites and local renaming. Existing animation previews remain available.
+- **Library tools** lets you search names and descriptions, mark favourites and rename pets locally.
+- **Click through pets** sends clicks to the windows underneath your pets. Turn it off in the tray or in **More** to drag, click or stroke them again.
 
 All of this runs locally. No accounts, telemetry, network services or additional access permissions are needed.
 

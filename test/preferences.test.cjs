@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {normalizeSettings}=require('../app/library.cjs');
 const {resting}=require('../app/preferences.cjs');
-const {freeTarget,overlaps,planInteraction}=require('../app/social.cjs');
+const {freeTarget,overlaps,planInteraction,choosePair}=require('../app/social.cjs');
 test('old settings keep one pet and all additional features off',()=>{
   const result=normalizeSettings({petId:'old-pet',size:72,behaviour:'playful',position:{x:-400,y:50}});
   assert.ok(Object.values(result.features).every(value=>value===false));assert.deepEqual(result.companions,[]);assert.equal(result.petId,'old-pet');assert.equal(result.size,72);assert.equal(result.primaryVisible,true);
@@ -26,6 +26,16 @@ test('walks stop before another pet and cannot tunnel through it',()=>{
   const target=freeTarget(origin,{x:700,y:0},[other],area);
   assert.ok(target.x<150);assert.equal(overlaps({...origin,...target},other),false);
   const vertical=freeTarget(origin,{x:0,y:700},[],area);assert.equal(vertical.y,510);
+});
+test('interactions give waiting pets a turn, without crossing displays or calling distant pets',()=>{
+  const pets=[0,120,350,600].map((x,id)=>({id,bounds:{x,y:0,width:90,height:96},display:1,lastSocial:0}));
+  const first=choosePair(pets);
+  assert.deepEqual(first.map(p=>p.id),[0,1]);
+  for(const p of first)p.lastSocial=5;
+  assert.deepEqual(choosePair(pets).map(p=>p.id),[2,3]);
+  pets[2].display=2;pets[3].bounds.x=1200;
+  assert.deepEqual(choosePair(pets).map(p=>p.id),[0,1]);
+  assert.equal(choosePair(pets.slice(1)),undefined);
 });
 test('every social plan uses available actions, finite timing and bounded destinations',()=>{
   const area={x:-600,y:0,width:1200,height:800},a={id:'a',bounds:{x:-200,y:500,width:100,height:120},area},b={id:'b',bounds:{x:100,y:500,width:100,height:120},area};

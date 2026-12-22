@@ -32,7 +32,7 @@ contextBridge.exposeInMainWorld('pedex', {
   addCompanion: id => invoke('companions:add',id),
   removeCompanion: id => invoke('companions:remove',id),
   updateCompanion: (id,patch) => invoke('companions:update',id,patch),
-  interact: () => invoke('pets:interact'),
+  interact: (kind='greet') => invoke('pets:interact',kind),
   throwBall: () => invoke('toy:show'),
   toyPress: pressed => invoke('toy:press',pressed),
   chooseArea: () => invoke('area:open'),

@@ -3,7 +3,7 @@ const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
-const { Library, normalizeSettings } = require('./library.cjs');
+const { Library, Thumbnails, normalizeSettings } = require('./library.cjs');
 const {findArchive, readBuiltins} = require('./codex-builtins.cjs');
 const {DesktopPets}=require('./desktop.cjs');
 const {MAX_PETS,newCompanion}=require('./preferences.cjs');
@@ -88,15 +88,18 @@ function toggleVisible() {
   return enqueue(async()=>{settings.visible=!settings.visible;applySettings();await library.saveSettings(settings);});
 }
 function selectPet(id) {
-  return enqueue(async()=>{if(!pets.some(p=>p.id===id))return;settings.petId=id;settings.visible=true;applySettings();await library.saveSettings(settings);});
+  return enqueue(async()=>{if(!pets.some(p=>p.id===id))return;settings.petId=id;settings.visible=true;settings.primaryVisible=true;applySettings();await library.saveSettings(settings);});
 }
 function updateApplicationMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'Petex',submenu:[{label:t('settings'),accelerator:'CommandOrControl+,',click:showSettings},{label:t('quit'),accelerator:'CommandOrControl+Q',click:()=>app.quit()}]},{label:t('edit'),submenu:[{role:'undo',label:t('undo')},{role:'redo',label:t('redo')},{type:'separator'},{role:'cut',label:t('cut')},{role:'copy',label:t('copy')},{role:'paste',label:t('paste')},{role:'selectAll',label:t('selectAll')}]}]));
 }
+function windowColours() {
+  return nativeTheme.shouldUseDarkColors ? {color:'#1c1d23',symbolColor:'#f2f2f6'} : {color:'#f7f8fb',symbolColor:'#292d39'};
+}
 function showSettings() {
   if(quitting)return;
   if (settingsWindow && !settingsWindow.isDestroyed()) { settingsWindow.show(); settingsWindow.focus(); return; }
-  settingsWindow = new BrowserWindow({width: 700, height: 740, minWidth: 600, minHeight: 660, title: 'Petex', backgroundColor: '#f7f8f2', titleBarStyle: 'hidden', ...(process.platform === 'darwin' ? {trafficLightPosition: {x: 20, y: 21}} : {titleBarOverlay: {color: '#f7f8f2', symbolColor: '#354330', height: 42}}), autoHideMenuBar: true, show: false, webPreferences: windowOptions()});
+  settingsWindow = new BrowserWindow({width: 700, height: 740, minWidth: 580, minHeight: 510, title: 'Petex', backgroundColor: windowColours().color, titleBarStyle: 'hidden', ...(process.platform === 'darwin' ? {trafficLightPosition: {x: 16, y: 15}} : {titleBarOverlay: {...windowColours(), height: 42}}), autoHideMenuBar: true, show: false, webPreferences: windowOptions()});
   secure(settingsWindow);
   settingsWindow.loadFile(rendererPath('settings.html'));
   settingsWindow.once('ready-to-show', () => {settingsWindow.show(); settingsWindow.focus();});
@@ -107,12 +110,16 @@ function updateTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     {label:`Petex · ${selectedPet().displayName}`,enabled:false},
     {label:t('selectPet'),submenu:pets.map(p=>({label:p.displayName,type:'radio',checked:p.id===settings.petId,click:()=>selectPet(p.id)}))},
-    ...(settings.features.multiPet?[{label:t('companions'),submenu:settings.companions.map(c=>({label:pets.find(p=>p.id===c.petId)?.displayName||'Miso',type:'checkbox',checked:c.visible,click:()=>enqueue(async()=>{c.visible=!c.visible;applySettings();await library.saveSettings(settings);})}))}]:[]),
+    ...(settings.features.multiPet?[{label:t('companions'),submenu:[
+      {label:selectedPet().displayName,type:'checkbox',checked:settings.primaryVisible,click:()=>enqueue(async()=>{settings.primaryVisible=!settings.primaryVisible;applySettings();await library.saveSettings(settings);})},
+      ...settings.companions.map(c=>({label:pets.find(p=>p.id===c.petId)?.displayName||'Miso',type:'checkbox',checked:c.visible,click:()=>enqueue(async()=>{c.visible=!c.visible;applySettings();await library.saveSettings(settings);})}))
+    ]}]:[]),
     ...(settings.features.toys?[{label:t('throwBall'),enabled:settings.motion&&settings.visible,click:()=>desktop.throwBall()}]:[]),
     {label:t('settings'),click:showSettings},
     {type:'separator'},
-    {label:t(settings.visible?'hidePet':'showPet'),click:toggleVisible},
+    {label:t(settings.features.multiPet?(settings.visible?'hideAllPets':'showAllPets'):(settings.visible?'hidePet':'showPet')),click:toggleVisible},
     {label:t(settings.motion?'pauseTray':'resumeTray'),click:()=>enqueue(async()=>{settings.motion=!settings.motion;applySettings();await library.saveSettings(settings);})},
+    {label:t('clickThrough'),type:'checkbox',checked:settings.features.clickThrough,click:()=>enqueue(async()=>{settings.features.clickThrough=!settings.features.clickThrough;applySettings();await library.saveSettings(settings);})},
     {label:t('resetTray'),click:()=>enqueue(async()=>{settings.visible=true;resetPosition();applySettings();await library.saveSettings(settings);})},
     {label:t('export'),submenu:[{label:t('exportPet'),enabled:!selectedPet().builtin,click:()=>exportFromMenu('pet')},{label:t('backup'),enabled:pets.length>1,click:()=>exportFromMenu('library')}]},
     {type:'separator'},
@@ -171,7 +178,9 @@ function configureIPC() {
       app.setLoginItemSettings({openAtLogin: next.launchAtLogin, ...(process.platform === 'win32' ? {args: ['--hidden']} : {})});
       next.launchAtLogin = app.getLoginItemSettings().openAtLogin;
     }
-    settings=next;await reloadPets();
+    if(clean.petId&&!Object.hasOwn(clean,'primaryVisible'))next.primaryVisible=true;
+    settings=next;
+    if(Object.hasOwn(clean,'petNames'))await reloadPets();
     applySettings(); await library.saveSettings(settings); return snapshot();
   }));
   async function importPaths(paths) {
@@ -182,7 +191,7 @@ function configureIPC() {
     }
     await reloadPets();
     const first = results.find(r => r.pet);
-    if (first) {settings.petId = first.pet.id; settings.visible = true;}
+    if (first) {settings.petId = first.pet.id; settings.visible = true;settings.primaryVisible=true;}
     applySettings(); await library.saveSettings(settings); return results;
   }
   handler('pets:import-dialog', settingsOnly, async kind => {
@@ -209,7 +218,7 @@ function configureIPC() {
       for(const {manifest,bytes} of builtins)results.push({...await library.importSprite(manifest,bytes),source:manifest.displayName});
       await reloadPets();
       const added=results.find(r=>!r.duplicate);
-      if(added){settings.petId=added.pet.id;settings.visible=true;}
+      if(added){settings.petId=added.pet.id;settings.visible=true;settings.primaryVisible=true;}
       applySettings();await library.saveSettings(settings);return results;
     });
   });
@@ -240,7 +249,7 @@ function configureIPC() {
   handler('settings:close',settingsOnly,()=>settingsWindow.close());
   handler('repository:open',settingsOnly,()=>shell.openExternal('https://github.com/iebb/petex'));
   handler('pets:open-folder',settingsOnly,async()=>{const error=await shell.openPath(library.petsPath);if(error)throw new Error(error);});
-  handler('pet:menu',petWindows,function(){petMenu(desktop.fromWindow(this));});
+  handler('pet:menu',petWindows,function(){if(!settings.features.clickThrough)petMenu(desktop.fromWindow(this));});
   handler('pet:press-start',petWindows,function(){desktop.pressStart(desktop.fromWindow(this));});
   handler('pet:press-end',petWindows,function(){desktop.pressEnd(desktop.fromWindow(this));});
   handler('pet:hit',petWindows,function(hit){desktop.hit(desktop.fromWindow(this),hit);});
@@ -256,7 +265,7 @@ function configureIPC() {
     if(patch.petId&&!pets.some(p=>p.id===patch.petId))throw new Error('That pet is no longer in your collection.');
     Object.assign(item,Object.fromEntries(Object.entries(patch).filter(([key])=>allowed.includes(key))));settings=normalizeSettings(settings);applySettings();await library.saveSettings(settings);
   }));
-  handler('pets:interact',settingsOnly,()=>desktop.socialPlan('greet',true));
+  handler('pets:interact',settingsOnly,(kind='greet')=>desktop.socialPlan(kind,true));
   handler('toy:show',settingsOnly,()=>desktop.throwBall());
   handler('toy:press',()=>desktop.toy?[desktop.toy.win]:[],pressed=>{if(typeof pressed==='boolean')desktop.toyPress(pressed);});
   handler('area:open',settingsOnly,showAreaPicker);
@@ -309,14 +318,21 @@ if (locked) app.whenReady().then(async () => {
   screenAwake=powerMonitor.getSystemIdleState(60)!=='locked';
   if (!pets.some(p => p.id === settings.petId)) settings.petId = 'miso';
   if (snapshot().loginAvailable) settings.launchAtLogin = app.getLoginItemSettings().openAtLogin;
+  const thumbnails=new Thumbnails();
   protocol.handle('pet-asset', async request => {
     const url = new URL(request.url);
     const match = /^\/([a-f0-9-]{36})\/(spritesheet\.(?:png|webp))$/.exec(url.pathname);
-    if (url.hostname !== 'library' || !match || !pets.some(p => p.id === match[1])) return new Response('Not found', {status: 404});
+    const pet=match&&pets.find(p=>p.id===match[1]&&p.spritesheetPath===match[2]);
+    if (url.hostname !== 'library' || !pet) return new Response('Not found', {status: 404});
     const file = path.join(library.petsPath, match[1], match[2]);
     try {
       const actual = await fs.realpath(file);
-      if (path.dirname(actual) !== await fs.realpath(path.dirname(file))) return new Response('Forbidden', {status: 403});
+      const parent=path.join(await fs.realpath(library.petsPath),pet.id);
+      if(path.dirname(actual)!==parent)return new Response('Forbidden', {status:403});
+      if(url.searchParams.has('thumbnail')){
+        const bytes=await thumbnails.get(actual,pet.fingerprint);
+        return new Response(bytes,{headers:{'Content-Type':'image/png','Access-Control-Allow-Origin':'*'}});
+      }
       const response = await net.fetch(pathToFileURL(actual).href);
       const headers = new Headers(response.headers);
       headers.set('Access-Control-Allow-Origin', '*');
@@ -332,7 +348,13 @@ if (locked) app.whenReady().then(async () => {
     return icon;
   }
   tray = new Tray(trayIcon());
-  nativeTheme.on('updated', () => {if (tray && !tray.isDestroyed()) tray.setImage(trayIcon());});
+  nativeTheme.on('updated', () => {
+    if (tray && !tray.isDestroyed()) tray.setImage(trayIcon());
+    if(settingsWindow&&!settingsWindow.isDestroyed()){
+      settingsWindow.setBackgroundColor(windowColours().color);
+      if(process.platform==='win32')settingsWindow.setTitleBarOverlay({...windowColours(),height:42});
+    }
+  });
   tray.setToolTip('Petex');
   tray.on('double-click', showSettings);
   updateTray();
